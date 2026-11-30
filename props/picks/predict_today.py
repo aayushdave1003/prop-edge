@@ -960,21 +960,27 @@ def persist_game_context(preds: list[dict]) -> int:
     return n
 
 
-def main(target_date: date = None):
+def main(target_date: date = None, sports: list[str] | None = None):
     import argparse
     if target_date is None:
         parser = argparse.ArgumentParser()
         parser.add_argument("--date", default=None, help="Override target date (YYYY-MM-DD)")
+        parser.add_argument("--sports", default=None,
+                            help="Comma-separated sport_codes to run (default: all)")
         args, _ = parser.parse_known_args()
         target_date = date.fromisoformat(args.date) if args.date else date.today()
+        if args.sports:
+            sports = [s.strip().lower() for s in args.sports.split(",") if s.strip()]
     configure_logging()
     today = target_date
     season = str(today.year)
-    log.info("predicting_for_date", date=today.isoformat())
+    log.info("predicting_for_date", date=today.isoformat(), sports=sports or "all")
 
-    games = fetch_todays_schedule_with_pitchers(today)
+    run_mlb = sports is None or "mlb" in sports
+    games = fetch_todays_schedule_with_pitchers(today) if run_mlb else []
     log.info("scheduled_games", n=len(games))
-    games = resolve_external_to_internal_ids(games)
+    if run_mlb:
+        games = resolve_external_to_internal_ids(games)
 
     # MLB game winner predictions (runs before prop models)
     mlb_games_with_ids = [g for g in games if g.get("game_id") and g.get("home_team_id")]
@@ -994,6 +1000,8 @@ def main(target_date: date = None):
     nba_pred_by_player = {}  # {player_id: {stat: lambda, player_name, game_id}} for combo stats
     all_picks = []
     for entry in MODELS:
+        if sports is not None and entry.sport_code not in sports:
+            continue
         log.info("running_model", name=entry.name, role=entry.role, sport=entry.sport_code)
         if not entry.model_path.exists():
             log.warning("model_file_missing", name=entry.name, path=str(entry.model_path))
@@ -1098,7 +1106,12 @@ def main(target_date: date = None):
         combined["implied_team_total"] = None
 
     # --- Market-edge: compare model prob vs sharp book no-vig midpoint ---
-    market_probs = build_market_probs(today)
+    # The sharp feed only prices NBA/MLB props, so a run scoped to other sports
+    # skips the fetch (it costs live Odds API quota and can never match).
+    if sports is None or any(s in ("nba", "mlb") for s in sports):
+        market_probs = build_market_probs(today)
+    else:
+        market_probs = {}
     if market_probs:
         def _market_implied(row):
             key = (row["player_name"].lower().strip(), row["stat_type"],

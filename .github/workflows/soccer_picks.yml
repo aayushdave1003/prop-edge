@@ -1,0 +1,58 @@
+name: soccer-picks
+
+# Morning-UTC pick window for club soccer — the main daily pipeline cannot log
+# soccer picks AT ALL: its 14:00 UTC cron chronically fires 7-9h late (observed
+# 21:26-23:17 UTC starts, Nov 2026), and club kickoffs are 11:30-20:00 UTC, so
+# at the effective pick time today's games are final and the board only carries
+# next-day lines, which is_stale_game correctly rejects. See ROADMAP §4.
+#
+# This window runs early enough that even a badly delayed start lands before
+# most kickoffs: on time (05:20) every game is 6h+ out; +5h late still beats
+# the earliest kickoff; a daily.yml-sized delay (~7-9h) loses only the early
+# matches and still catches the 15:15-20:00 UTC bulk. The stale-game guard
+# makes any lateness safe (final/live games are skipped, never picked).
+#
+# Soccer is an UNPROVEN lane (0 settled picks): --no-post keeps it off
+# Discord/email until it earns a track record (the arb lesson). It still lands
+# in the picks ledger + dashboard like every sport. No-club-game days are a
+# cheap no-op (~3 min; no fresh soccer lines -> zero soccer edges).
+on:
+  schedule:
+    - cron: "20 5 * * *"   # 05:20 UTC, off the hour to dodge cron congestion
+  workflow_dispatch: {}
+
+concurrency:
+  group: soccer-picks
+  cancel-in-progress: false
+
+jobs:
+  soccer-picks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RAILWAY_DATABASE_URL: ${{ secrets.RAILWAY_DATABASE_URL }}
+      DATABASE_URL: ${{ secrets.RAILWAY_DATABASE_URL }}
+      # Soccer lines exist only on Sleeper, so this window defaults to it even
+      # if the repo-wide LINE_FEED var is ever unset.
+      LINE_FEED: ${{ vars.LINE_FEED || 'sleeper' }}
+      LINES_PAUSED: ${{ vars.LINES_PAUSED || '0' }}
+      LOG_LEVEL: INFO
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: System deps (libgomp for LightGBM)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgomp1
+
+      - name: Install Python deps
+        run: pip install -r requirements.txt
+
+      - name: Fresh line ingest (don't depend on a stale overnight board)
+        run: python -m props.ingest.line_feed || echo "WARN: line ingest failed (freshness guard will gate pick-gen)"
+
+      - name: Log soccer picks (silent — no digest until the lane is proven)
+        run: python -m props.picks.log_picks --date "$(date -u +%F)" --sports soccer --no-post

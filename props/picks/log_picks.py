@@ -109,8 +109,16 @@ def main():
     from datetime import date as _date
     parser = argparse.ArgumentParser()
     parser.add_argument("--date", default=None, help="Target date YYYY-MM-DD (default: today)")
+    parser.add_argument("--sports", default=None,
+                        help="Comma-separated sport_codes to run (default: all). "
+                             "Used by sport-scoped windows, e.g. the morning-UTC soccer run.")
+    parser.add_argument("--no-post", action="store_true",
+                        help="Log picks but skip the Discord/email digest — an unproven "
+                             "lane doesn't advertise (the arb lesson).")
     args, _ = parser.parse_known_args()
     target_date = _date.fromisoformat(args.date) if args.date else _date.today()
+    sports = ([s.strip().lower() for s in args.sports.split(",") if s.strip()]
+              if args.sports else None)
 
     sport_by_model = {m.name: m.sport_code for m in MODELS}
     configure_logging()
@@ -143,7 +151,7 @@ def main():
     edges = None
     for _attempt in range(3):
         try:
-            edges = predict_main(target_date=target_date)
+            edges = predict_main(target_date=target_date, sports=sports)
             break
         except OperationalError as e:
             if _attempt == 2:
@@ -159,9 +167,12 @@ def main():
     # Build model_version_id per stat_type
     mv_map = {}
     for entry in MODELS:
+        if sports is not None and entry.sport_code not in sports:
+            continue
         mv_map[entry.name] = ensure_model_version(entry.name, entry.stat_type, entry.sport_code)
     # Combo stat model isn't in registry — register it on demand
-    mv_map["nba_combo_derived"] = ensure_model_version("nba_combo_derived", "combo", "nba")
+    if sports is None or "nba" in sports:
+        mv_map["nba_combo_derived"] = ensure_model_version("nba_combo_derived", "combo", "nba")
 
     # Fetch min_stddev_last_10 for all NBA players in this slate to suppress
     # high-variance bench picks (e.g. Carter Bryant 83% on 2.5 pts)
@@ -231,15 +242,19 @@ def main():
     # is keyed by status (final/live) or a past game_date; today's still-
     # scheduled placeholder games (resolved later by settle) are allowed.
     game_state: dict[int, tuple] = {}
+    game_dt: dict[int, object] = {}
     gid_list = [int(g) for g in edges["game_id"].dropna().unique()]
     if gid_list:
         with session_scope() as _sg:
-            for gid, gstatus, gdate in _sg.execute(text("""
-                SELECT game_id, status, game_date
+            for gid, gstatus, gdate, gdt in _sg.execute(text("""
+                SELECT game_id, status, game_date, game_datetime
                 FROM games WHERE game_id = ANY(:ids)
             """), {"ids": gid_list}).all():
                 game_state[int(gid)] = (gstatus, gdate)
+                game_dt[int(gid)] = gdt
 
+    from datetime import datetime as _datetime, timedelta as _timedelta, timezone as _timezone
+    _now_utc = _datetime.now(_timezone.utc)
     inserted = 0
     skipped = 0
     skipped_stale = 0
@@ -255,6 +270,16 @@ def main():
                 continue
             # Skip games already played (final/live) or dated in the past.
             if _is_stale_game(game_state, row["game_id"], target_date):
+                skipped_stale += 1
+                continue
+            # Kickoff leak guard: games.status only flips on the next schedule
+            # ingest, so status alone can miss an in-progress game (caught live
+            # 2026-11-30: two soccer picks logged 73min after kickoff). Require
+            # ≥30min to the stored start time — the same pre-game standard as
+            # sleeper_arb and nfl_stacks. A NULL game_datetime falls through to
+            # the status/date check above.
+            _gdt = game_dt.get(int(row["game_id"]))
+            if _gdt is not None and _gdt <= _now_utc + _timedelta(minutes=30):
                 skipped_stale += 1
                 continue
             # Skip lines outside the plausible single-game band: trivially low
@@ -374,11 +399,13 @@ def main():
     log.info("picks_logged", inserted=inserted, skipped_low_edge=skipped,
              skipped_stale_games=skipped_stale, skipped_out_players=skipped_out)
 
-    if inserted > 0:
+    if inserted > 0 and not args.no_post:
         # Digest must match what we actually logged — drop stale-game rows so the
         # alert never lists a pick for an already-played game.
         digest_edges = edges[~edges["game_id"].map(
-            lambda g: _is_stale_game(game_state, g, target_date))]
+            lambda g: _is_stale_game(game_state, g, target_date)
+            or (game_dt.get(int(g)) is not None
+                and game_dt[int(g)] <= _now_utc + _timedelta(minutes=30)))]
         _send_discord_alert(digest_edges, target_date)
 
 

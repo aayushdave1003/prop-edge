@@ -103,7 +103,7 @@ Poisson regression per stat (binary classifier for home runs). Combo stats (NBA/
 | **NHL** | goals, assists, saves |
 | **NFL** | receptions, receiving yards, rushing yards |
 | **CFB** | receptions, receiving yards, rushing yards, passing yards |
-| **Soccer** | keeper saves, fouls, shots — across EPL · La Liga · Bundesliga · Serie A · Ligue 1 · MLS |
+| **Soccer** | keeper saves, fouls, shots — across EPL · La Liga · Bundesliga · Serie A · Ligue 1 · MLS (Sleeper only posts a `shots` market; picked via a dedicated morning-UTC window since 2026-11-30 — see ROADMAP §4) |
 
 New markets earn their slot only if they beat a season-average baseline out-of-sample — pitcher ER/hits-allowed (+8% / +18% MAE) and the combos shipped; low-frequency batter events (runs, walks, doubles, steals, singles) were assessed and **dropped** as un-modelable noise. NBA/MLB also have game-winner models; NHL/WNBA winner models become trainable as history accrues.
 
@@ -117,7 +117,7 @@ New markets earn their slot only if they beat a season-average baseline out-of-s
 | NBA   | 36,000+  | 120 |
 | WNBA  | 9,700+   | 135 |
 | NHL   | 58,000+  | 114 |
-| Soccer | 89,000+ | 26 |
+| Soccer | 127,000+ | 26 |
 
 The PrizePicks scraper covers 40+ stat types across all four sports.
 
