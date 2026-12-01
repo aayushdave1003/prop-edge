@@ -34,9 +34,14 @@ LOGFILE="$LOG_DIR/daily_$(date +%Y-%m-%d).log"
 
 exec > >(tee -a "$LOGFILE") 2>&1
 
-YESTERDAY=$(date -v-1d +%Y-%m-%d 2>/dev/null || date -d "yesterday" +%Y-%m-%d)
-TODAY=$(date +%Y-%m-%d)
-TOMORROW=$(date -v+1d +%Y-%m-%d 2>/dev/null || date -d "tomorrow" +%Y-%m-%d)
+# Dates are PT-anchored, matching every PT-date query in the pipeline (pick
+# dedup, health check, dashboard). The runner clock is UTC and GitHub's cron
+# has drifted up to 14h late — on 2026-11-30 it fired at 04:17 UTC Dec 1, so a
+# UTC-dated TODAY targeted Dec 1 and the ENTIRE Nov 30 slate was skipped. PT
+# dates only roll at 08:00 UTC, so a drifted run keeps the intended slate.
+YESTERDAY=$(TZ=America/Los_Angeles date -v-1d +%Y-%m-%d 2>/dev/null || TZ=America/Los_Angeles date -d "yesterday" +%Y-%m-%d)
+TODAY=$(TZ=America/Los_Angeles date +%Y-%m-%d)
+TOMORROW=$(TZ=America/Los_Angeles date -v+1d +%Y-%m-%d 2>/dev/null || TZ=America/Los_Angeles date -d "tomorrow" +%Y-%m-%d)
 
 # Use Railway DB for daily operations if configured
 if [ -n "${RAILWAY_DATABASE_URL:-}" ]; then

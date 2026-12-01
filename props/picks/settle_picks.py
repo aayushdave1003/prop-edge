@@ -143,12 +143,22 @@ def resolve_placeholder_game_ids():
                   AND g.game_id <> pk.game_id
                 ORDER BY pk.pick_id, g.game_date
             )
-            UPDATE picks pk
-            SET game_id = pf.real_game_id
-            FROM pick_fix pf
-            WHERE pk.pick_id = pf.pick_id
+            , moved AS (
+                UPDATE picks pk
+                SET game_id = pf.real_game_id
+                FROM pick_fix pf
+                WHERE pk.pick_id = pf.pick_id
+                RETURNING pk.pick_id, pk.prediction_id, pf.real_game_id
+            )
+            -- Re-point the pick's prediction row too, so downstream joins
+            -- (resolution audit, holdout report) see the same real game.
+            UPDATE predictions pr
+            SET game_id = m.real_game_id
+            FROM moved m
+            WHERE pr.prediction_id = m.prediction_id
         """))
-        log.info("resolved_placeholder_game_ids", repointed=result.rowcount)
+        log.info("resolved_placeholder_game_ids",
+                 predictions_repointed=result.rowcount)
 
 
 def run():

@@ -5,12 +5,20 @@ name: daily-pipeline
 #
 # Scheduling: ONE daily UTC cron (no DST dual-cron). GitHub bills every triggered
 # run — including a dual-cron's gated-out twin — rounded up to a full minute, so
-# the old PDT+PST pair burned ~30 wasted min/month here. A single cron at 14:00
-# UTC fires once/day: 7 AM in summer (PDT), 6 AM in winter (PST). An hour's
-# seasonal drift on a morning batch is immaterial. Manual dispatch still works.
+# the old PDT+PST pair burned ~30 wasted min/month here.
+#
+# 2026-12-01: moved from "0 14" to "37 11". The 14:00 cron was chronically firing
+# 7-14h LATE (observed 21:26 UTC → 04:17 UTC-next-day starts, Nov 24-30); on
+# Nov 30 the drift crossed midnight UTC and the whole slate was skipped (see
+# daily.sh's PT-dated TODAY, the other half of that fix). Top-of-hour crons are
+# GitHub's worst congestion, so: an off-hour minute, scheduled early enough that
+# even a 14h drift (01:37 UTC = 5:37pm PT) still lands inside the intended PT
+# day with most of the slate ahead. On time it runs 3:37 AM PT — the board
+# already carries the full same-day slate by then (verified 2026-12-01: 1.6k
+# fresh NBA/NHL lines at 07:35 UTC). Manual dispatch still works.
 on:
   schedule:
-    - cron: "0 14 * * *"   # 7 AM PDT / 6 AM PST
+    - cron: "37 11 * * *"   # 3:37 AM PT (early + off-hour to absorb cron drift)
   workflow_dispatch: {}
 
 concurrency:
