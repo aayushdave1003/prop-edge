@@ -3,30 +3,74 @@ name: daily-pipeline
 # Always-on replacement for the local Mac cron: generates picks daily even when
 # the laptop is off. Runs the same scripts/daily.sh against the Railway DB.
 #
-# Scheduling: ONE daily UTC cron (no DST dual-cron). GitHub bills every triggered
-# run — including a dual-cron's gated-out twin — rounded up to a full minute, so
-# the old PDT+PST pair burned ~30 wasted min/month here.
-#
-# 2026-12-01: moved from "0 14" to "37 11". The 14:00 cron was chronically firing
-# 7-14h LATE (observed 21:26 UTC → 04:17 UTC-next-day starts, Nov 24-30); on
-# Nov 30 the drift crossed midnight UTC and the whole slate was skipped (see
-# daily.sh's PT-dated TODAY, the other half of that fix). Top-of-hour crons are
-# GitHub's worst congestion, so: an off-hour minute, scheduled early enough that
-# even a 14h drift (01:37 UTC = 5:37pm PT) still lands inside the intended PT
-# day with most of the slate ahead. On time it runs 3:37 AM PT — the board
-# already carries the full same-day slate by then (verified 2026-12-01: 1.6k
-# fresh NBA/NHL lines at 07:35 UTC). Manual dispatch still works.
+# Scheduling (3rd iteration, 2026-12-03 — setup checklist in docs/SCHEDULING.md):
+# GitHub's own scheduler has proven unable to carry this pipeline. History:
+# the 14:00 cron drifted 7-14h for a week and skipped the Nov 30 slate across
+# midnight UTC (fixed with PT-anchored daily.sh dates + a "37 11" relocation);
+# then on 2026-12-02 the relocated cron never fired AT ALL — a repo-wide
+# scheduler drought (every cron here lagged 1-21h; db-backup's 10:00 trigger
+# arrived 21.5h late) — zero picks that day.
+#   PRIMARY: an external pinger (cron-job.org) POSTs a workflow_dispatch at
+#   11:37 UTC sharp (3:37 AM PT — board verified full for the same-day slate
+#   by 07:35 UTC).
+#   BACKSTOP: the cron below, ~90min after the pinger slot. The gate job skips
+#   the heavy pipeline when a daily run in the last 20h already succeeded or is
+#   still queued/running (normal case: ~10s); if the pinger run failed or never
+#   came, the backstop runs for real. PT-anchored dates in daily.sh make even a
+#   badly drifted backstop pick the correct slate.
 on:
   schedule:
-    - cron: "37 11 * * *"   # 3:37 AM PT (early + off-hour to absorb cron drift)
+    - cron: "7 13 * * *"   # BACKSTOP only — the 11:37 UTC external pinger is primary
   workflow_dispatch: {}
+
+permissions:
+  contents: read
+  actions: read   # the gate job lists this workflow's recent runs
 
 concurrency:
   group: daily-pipeline
   cancel-in-progress: false
 
 jobs:
+  gate:
+    # Backstop dedup: only cron fires are gated; pinger/manual dispatches always
+    # run. Fails OPEN (go=true) — a gate hiccup must never cost a slate. The
+    # concurrency group below means a backstop fire queues behind a still-running
+    # pinger run, so by gate time that run is visible as success (skip) or
+    # failure (retry for real).
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.check.outputs.go }}
+    steps:
+      - name: Skip if a daily run already covered the last 20h
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SINCE=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          COUNT=$(gh api --method GET \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/daily.yml/runs" \
+            -f "created=>=${SINCE}" -F per_page=50 --jq "
+              [.workflow_runs[]
+               | select(.id != ${GITHUB_RUN_ID})
+               | select(.status == \"queued\" or .status == \"in_progress\"
+                        or .conclusion == \"success\")
+              ] | length") || COUNT=0
+          echo "runs already covering the window: ${COUNT:-0}"
+          if [ "${COUNT:-0}" -gt 0 ]; then
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
   daily:
+    needs: [gate]
+    # Every dispatch runs; a cron fire runs only when the gate found no run
+    # covering the window. !cancelled() lets this run although the gate job is
+    # skipped on dispatch events.
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.gate.outputs.go == 'true') }}
     runs-on: ubuntu-latest
     # The full pipeline normally runs 30-90 min, but on DB-slow days every
     # step runs 4-7x slower (2026-11-18: model loads that take 1-2 min took
@@ -77,7 +121,9 @@ jobs:
     # pinged, the same silent-failure shape as the red-main CI gap. This job
     # outlives the kill and pings Discord whenever daily didn't succeed.
     needs: [daily]
-    if: always() && needs.daily.result != 'success'
+    # failure/cancelled only — a backstop fire the gate skipped is NOT an
+    # incident (result 'skipped' means the pinger run already covered today).
+    if: always() && (needs.daily.result == 'failure' || needs.daily.result == 'cancelled')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

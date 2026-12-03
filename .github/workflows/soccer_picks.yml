@@ -12,21 +12,63 @@ name: soccer-picks
 # matches and still catches the 15:15-20:00 UTC bulk. The stale-game guard
 # makes any lateness safe (final/live games are skipped, never picked).
 #
+# Scheduling (2026-12-03, see docs/SCHEDULING.md): GitHub's scheduler skipped
+# 2026-12-02 entirely (neither this cron nor daily's fired all day), missing a
+# 13-game midweek slate whose lines had been on the board since 04:38 the day
+# before. PRIMARY trigger is now an external pinger (cron-job.org) dispatching
+# at 05:20 UTC sharp; the cron below is a gated BACKSTOP ~90min later.
+#
 # Soccer is an UNPROVEN lane (0 settled picks): --no-post keeps it off
 # Discord/email until it earns a track record (the arb lesson). It still lands
 # in the picks ledger + dashboard like every sport. No-club-game days are a
 # cheap no-op (~3 min; no fresh soccer lines -> zero soccer edges).
 on:
   schedule:
-    - cron: "20 5 * * *"   # 05:20 UTC, off the hour to dodge cron congestion
+    - cron: "50 6 * * *"   # BACKSTOP only — the 05:20 UTC external pinger is primary
   workflow_dispatch: {}
+
+permissions:
+  contents: read
+  actions: read   # the gate job lists this workflow's recent runs
 
 concurrency:
   group: soccer-picks
   cancel-in-progress: false
 
 jobs:
+  gate:
+    # Backstop dedup, same shape as daily.yml: only cron fires are gated;
+    # dispatches always run. Fails OPEN — a gate hiccup must never cost a slate.
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.check.outputs.go }}
+    steps:
+      - name: Skip if a soccer-picks run already covered the last 20h
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SINCE=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          COUNT=$(gh api --method GET \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/soccer_picks.yml/runs" \
+            -f "created=>=${SINCE}" -F per_page=50 --jq "
+              [.workflow_runs[]
+               | select(.id != ${GITHUB_RUN_ID})
+               | select(.status == \"queued\" or .status == \"in_progress\"
+                        or .conclusion == \"success\")
+              ] | length") || COUNT=0
+          echo "runs already covering the window: ${COUNT:-0}"
+          if [ "${COUNT:-0}" -gt 0 ]; then
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
   soccer-picks:
+    needs: [gate]
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.gate.outputs.go == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

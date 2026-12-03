@@ -83,7 +83,7 @@ An earlier "72.1%" headline was an in-sample measurement artifact: the cutoff ha
 
 The thing that makes prop-edge unusual isn't the models — it's that the whole system **operates itself**:
 
-- **Cloud-native** — the full pipeline runs on **GitHub Actions** against a Railway Postgres DB. DST-safe scheduling fires it once a day regardless of GitHub's cron drift; the line scrape runs through a residential proxy because PrizePicks blocks datacenter IPs.
+- **Cloud-native** — the full pipeline runs on **GitHub Actions** against a Railway Postgres DB. An external pinger triggers the runs at exact UTC times, with gated in-repo crons as backstop — GitHub's own scheduler drifts hours and once skipped a full day (`docs/SCHEDULING.md`); the line scrape runs through a residential proxy because PrizePicks blocks datacenter IPs.
 - **Self-healing** — if a transient failure strands picks on already-final games, an end-of-run step re-attempts box scores + settlement until they clear, and the settle path auto-voids truly-unrecoverable orphans. It pings Discord only when it actually fixes something.
 - **Self-tuning** — per-category cutoffs (per sport, and per sport×stat where there's data) are recomputed from the live DB as picks settle: a stat that drifts below breakeven is **auto-suppressed**, and lifts itself once it proves out again. No manual retuning.
 - **Self-monitoring** — an ingest monitor checks line freshness, slate volume, box-score coverage, and the injury feed, and alerts on anomalies before they zero out a slate.
