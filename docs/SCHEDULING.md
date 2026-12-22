@@ -33,6 +33,22 @@ late run safe); **"never fires" is not**, and no in-repo change fixes it.
 - Double-run safety regardless: pick dedup by (player, stat, direction, line,
   PT-date) + the kickoff guard make an occasional duplicate run a no-op.
 
+## Mac-side pinger (installed 2026-12-22 — partial coverage)
+
+Until the cron-job.org setup below exists, two launchd agents on the owner's
+Mac (`scripts/launchd/*.plist`, copied to `~/Library/LaunchAgents`) run
+`scripts/dispatch_workflow.sh` via the authenticated `gh` CLI:
+
+- `com.prop-edge.dispatch-daily` — 3:37 AM local → `daily.yml`
+- `com.prop-edge.dispatch-soccer` — 9:40 PM local → `soccer_picks.yml`
+
+If the Mac is asleep at fire time, launchd runs the job on next wake (late but
+far better than GitHub's 4–21h drift, which gave 8 zero-pick days out of 18 in
+Dec 2026); if the Mac is off, the day falls back to the gated GitHub cron.
+Logs: `~/Library/Logs/prop-edge-dispatch.log`. The cron-job.org pinger below
+is still the complete, laptop-independent fix — both can coexist safely (the
+workflows dedup).
+
 ## One-time setup (owner actions — ~10 minutes)
 
 ### 1. Mint the PAT

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Mac-side pinger: dispatches the daily pipeline at 3:37 AM local (PT).
+     If the Mac is asleep, launchd fires it on next wake; the gated GitHub
+     backstop cron still covers laptop-off days. Install:
+       cp scripts/launchd/*.plist ~/Library/LaunchAgents/
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.prop-edge.dispatch-daily.plist -->
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>com.prop-edge.dispatch-daily</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/aayushdave/props/scripts/dispatch_workflow.sh</string>
+        <string>daily.yml</string>
+    </array>
+    <key>StartCalendarInterval</key>
+    <dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>37</integer></dict>
+    <key>RunAtLoad</key><false/>
+    <key>StandardOutPath</key><string>/Users/aayushdave/Library/Logs/prop-edge-dispatch.log</string>
+    <key>StandardErrorPath</key><string>/Users/aayushdave/Library/Logs/prop-edge-dispatch.log</string>
+</dict>
+</plist>
