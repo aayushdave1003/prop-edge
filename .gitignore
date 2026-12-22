@@ -11,3 +11,4 @@ data/
 *.log
 logs/
 backtest_*.csv
+props/agent/eval_last_run.json

@@ -171,6 +171,7 @@ Data sources:  PrizePicks (via residential proxy) · MLB Stats API · ESPN · nb
 - **Railway** hosts PostgreSQL + the Streamlit dashboard (Docker build, auto-deploys on push to `main`).
 - The PrizePicks scrape routes through a residential proxy (`PRIZEPICKS_PROXY`); a local Mac cron is an optional backup, not a dependency.
 - Schema changes go through a tracked migration runner (`props/maintenance/migrate.py`).
+- **Q&A agent** (`props/agent/`, deps in `requirements-agent.txt`): a LangGraph ReAct agent over three read-only DB tools (player stats, pick ledger, model accuracy) on Claude Opus 5.5, every run traced to Langfuse with a 20-question LLM-judged eval (`python -m props.agent.eval`). First baseline 2026-12-22: quality 0.75 mean (14/20 ≥ 0.7), latency median 6.5s / p90 12.9s.
 
 ---
 
